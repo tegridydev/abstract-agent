@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
 import httpx
 from ollama import Client, ResponseError
 from pydantic import ValidationError
 
+from .contracts.base import validate_ollama_host
 from .schemas import InstalledModel, ModelProbeResponse
 
 MODEL_NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*(?::[A-Za-z0-9._-]+)?$")
@@ -19,8 +21,8 @@ _PROBE_CACHE: dict[tuple[str, str, str], tuple[str, str, str, str | None]] = {}
 
 def ollama_http_timeout(inactivity_seconds: float) -> httpx.Timeout:
     """Use a long generation read window without weakening connection safety."""
-    if inactivity_seconds <= 0:
-        raise ValueError("Ollama inactivity timeout must be positive")
+    if not math.isfinite(inactivity_seconds) or inactivity_seconds <= 0:
+        raise ValueError("Ollama inactivity timeout must be finite and positive")
     return httpx.Timeout(connect=10, read=inactivity_seconds, write=30, pool=10)
 
 
@@ -46,26 +48,27 @@ def is_cloud_model(name: str) -> bool:
 
 def parse_ollama_host(host: str) -> tuple[str, bool]:
     """Validate a host and return a credential free display URL and remote flag."""
-    parsed = urlsplit(host)
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        raise ValueError("Ollama host must be an absolute http(s) URL")
-    if parsed.username is not None or parsed.password is not None:
-        raise ValueError("Ollama host must not contain embedded credentials")
-    try:
-        port = parsed.port
-    except ValueError as error:
-        raise ValueError("Ollama host contains an invalid port") from error
-    hostname = parsed.hostname
-    bracketed = f"[{hostname}]" if ":" in hostname else hostname
-    netloc = f"{bracketed}:{port}" if port is not None else bracketed
-    display = urlunsplit((parsed.scheme, netloc, parsed.path.rstrip("/"), "", ""))
+    display = validate_ollama_host(host)
+    assert display is not None
+    hostname = urlsplit(display).hostname
     return display, hostname not in {"localhost", "127.0.0.1", "::1"}
+
+
+def create_ollama_client(host: str, timeout: float) -> Client:
+    base_url, remote = parse_ollama_host(host)
+    # Loopback inference must bypass proxy variables while still verifying HTTPS certificates.
+    return Client(
+        host=base_url,
+        timeout=ollama_http_timeout(timeout),
+        follow_redirects=False,
+        transport=None if remote else httpx.HTTPTransport(),
+    )
 
 
 class OllamaModelService:
     def __init__(self, host: str, timeout: float = 30) -> None:
-        self.host = host.rstrip("/")
-        self.client = Client(host=self.host, timeout=ollama_http_timeout(timeout))
+        self.host, _ = parse_ollama_host(host)
+        self.client = create_ollama_client(self.host, timeout)
 
     def list_models(self) -> list[InstalledModel]:
         response = self.client.list()

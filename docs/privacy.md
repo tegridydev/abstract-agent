@@ -8,6 +8,8 @@ server. Choosing a local model only addresses the second one.
 Normal retrieval sends queries derived from your topic to enabled scholarly providers.
 Caching, provider circuits and offline knowledge refresh can avoid some or all requests.
 Retrieved titles and abstracts are treated as external data when included in prompts.
+Literature requests only follow redirects within the original origin. Provider error messages
+in saved results have configured API keys removed.
 
 Provider documentation is available here:
 
@@ -29,6 +31,9 @@ Inference is local when `OLLAMA_HOST` points to a local server and every selecte
 local. A remote host produces a warning. Cloud models require `--allow-cloud-models` in the
 CLI, or consent in the interactive flow. Prompts sent to those services can contain research
 topics and source material.
+
+Connections to loopback Ollama hosts go directly to the server even when proxy variables
+are set. Model requests do not follow redirects.
 
 ## Files on your machine
 

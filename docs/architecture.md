@@ -64,7 +64,7 @@ allows at most two external expansions based on local ideas.
 
 ## Saved results
 
-The package is version `5.0.0`; the workflow and JSON result schema are `6.0`.
+The package is version `5.0.1`. The workflow and JSON result schema are `6.0`.
 A result records the pipeline, run settings, source health, model metrics, warnings,
 compilation and generation events, and the final context.
 

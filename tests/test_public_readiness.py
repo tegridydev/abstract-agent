@@ -50,6 +50,20 @@ def test_offline_refresh_cannot_silently_enable_provider_requests():
         )
 
 
+def test_corrupt_knowledge_store_degrades_online_and_stops_offline(tmp_path):
+    (tmp_path / "index.sqlite3").write_bytes(b"invalid SQLite data")
+    config = load_pipeline_config()
+    online = PipelineManager(config, knowledge_enabled=True, knowledge_dir=tmp_path)
+    offline = PipelineManager(
+        config, knowledge_enabled=True, knowledge_dir=tmp_path, knowledge_refresh="offline"
+    )
+
+    assert online._ensure_knowledge_store() is None
+    assert not online.knowledge_enabled
+    with pytest.raises(ValueError, match="readable local knowledge store"):
+        offline._ensure_knowledge_store()
+
+
 @pytest.mark.parametrize(
     ("changes", "message"),
     [

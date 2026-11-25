@@ -35,7 +35,11 @@ default or output changes. Commands, identifiers and URLs keep their required pu
 ordinary prose uses short sentences without em dashes or hyphenated compounds.
 
 CI checks Python versions, lint, formatting, coverage and package contents. Its dependency
-audit needs network access. Passing local tests does not replace that audit.
+audit needs network access. Run the same lockfile audit locally with:
+
+```bash
+uv audit --locked --preview-features audit-command
+```
 
 ## Sharing the source
 

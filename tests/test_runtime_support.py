@@ -41,6 +41,9 @@ def test_checkpoint_normalization_checksum_and_read_validation(
     path.write_text("invalid")
     with pytest.raises(ValueError, match="could not load"):
         checkpoints.read_checkpoint_object(path)
+    path.write_bytes(b"\xff")
+    with pytest.raises(ValueError, match="could not load"):
+        checkpoints.read_checkpoint_object(path)
     with pytest.raises(ValueError, match="could not load"):
         checkpoints.read_checkpoint_object(tmp_path / "missing.json")
 

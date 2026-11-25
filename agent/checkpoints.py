@@ -23,10 +23,15 @@ def context_checksum(context: dict[str, Any]) -> str:
 def read_checkpoint_object(path: str | Path) -> dict[str, Any]:
     checkpoint_path = Path(path)
     try:
-        if checkpoint_path.stat().st_size > MAX_CHECKPOINT_BYTES:
-            raise ValueError("resume diagnostic exceeds the 25 MiB safety limit")
-        payload = json.loads(checkpoint_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
+        with checkpoint_path.open("rb") as file:
+            data = file.read(MAX_CHECKPOINT_BYTES + 1)
+    except OSError as error:
+        raise ValueError(f"could not load resume diagnostic: {error}") from error
+    if len(data) > MAX_CHECKPOINT_BYTES:
+        raise ValueError("resume diagnostic exceeds the 25 MiB safety limit")
+    try:
+        payload = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
         raise ValueError(f"could not load resume diagnostic: {error}") from error
     if not isinstance(payload, dict):
         raise ValueError("resume diagnostic root must be an object")

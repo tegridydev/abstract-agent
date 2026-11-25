@@ -11,9 +11,10 @@ import unicodedata
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import suppress
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import quote, quote_plus, unquote, urlsplit
 from xml.etree import ElementTree
 
 import httpx
@@ -615,6 +616,12 @@ def simple_relevance_score(topic: str, title: str, summary: str) -> float:
         return 0.0
     title_terms = _meaningful_terms(title)
     text_terms = title_terms | _meaningful_terms(summary)
+    return _relevance_for_terms(topic_terms, title_terms, text_terms)
+
+
+def _relevance_for_terms(
+    topic_terms: set[str], title_terms: set[str], text_terms: set[str]
+) -> float:
     overlap = topic_terms & text_terms
     minimum_overlap = 1 if len(topic_terms) <= 2 else 2
     if len(overlap) < minimum_overlap:
@@ -707,7 +714,7 @@ def _merge_duplicates(papers: list[Paper]) -> list[Paper]:
 def _as_int(value: Any) -> int:
     try:
         return max(0, int(value))
-    except (TypeError, ValueError):
+    except (OverflowError, TypeError, ValueError):
         return 0
 
 
@@ -720,43 +727,41 @@ def rank_papers(
     citation_weight: float = 0.2,
     minimum_relevance: float = 0.3,
 ) -> list[Paper]:
+    queries = [SearchQuery(query_id="query:0", text=topic)] if isinstance(topic, str) else topic
+    if not queries or not papers:
+        return []
+    query_terms = [(query.query_id, _meaningful_terms(query.text)) for query in queries]
     relevant = []
-    maximum_log_citations = max(
-        (math.log1p(_as_int(p.get("citations"))) for p in papers), default=0
-    )
-    queries = (
-        [SearchQuery(query_id="query:0", text=topic)] if isinstance(topic, str) else list(topic)
-    )
+    maximum_log_citations = max(math.log1p(_as_int(p.get("citations"))) for p in papers)
     for paper in papers:
-        query_scores = [
+        summary = paper.get("summary", "")
+        if len(str(summary)) <= 50:
+            continue
+        title_terms = _meaningful_terms(paper.get("title", ""))
+        text_terms = title_terms | _meaningful_terms(summary)
+        relevance, query_id = max(
             (
-                query,
-                simple_relevance_score(
-                    query.text, paper.get("title", ""), paper.get("summary", "")
-                ),
+                _relevance_for_terms(terms, title_terms, text_terms),
+                identifier,
             )
-            for query in queries
-        ]
-        best_query, relevance = max(query_scores, key=lambda item: (item[1], item[0].query_id))
-        if relevance < minimum_relevance or len(str(paper.get("summary", ""))) <= 50:
+            for identifier, terms in query_terms
+        )
+        if relevance < minimum_relevance:
             continue
         recency = normalize_year(paper.get("year"))
-        citation = (
-            math.log1p(_as_int(paper.get("citations"))) / maximum_log_citations
-            if maximum_log_citations
-            else 0.0
-        )
+        citations = _as_int(paper.get("citations"))
+        citation = math.log1p(citations) / maximum_log_citations if maximum_log_citations else 0.0
         composite = (
             relevance_weight * relevance + recency_weight * recency + citation_weight * citation
         )
         paper.update(
             {
-                "citations": _as_int(paper.get("citations")),
+                "citations": citations,
                 "relevance_score": round(relevance, 3),
                 "recency_score": round(recency, 3),
                 "citation_score": round(citation, 3),
                 "composite_score": round(composite, 3),
-                "best_matching_query_id": best_query.query_id,
+                "best_matching_query_id": query_id,
             }
         )
         relevant.append(paper)
@@ -775,37 +780,47 @@ def rank_papers(
 
 def diversify_papers(papers: list[Paper], max_results: int) -> list[Paper]:
     """Use a small MMR style penalty and coverage bonuses to avoid redundant shortlists."""
+    if not papers or max_results <= 0:
+        return []
+    metadata = [
+        (
+            set(normalize_text(f"{paper.get('title')} {paper.get('summary')}").split()),
+            set(paper.get("matched_queries", [])),
+            set(paper.get("sources", [])),
+        )
+        for paper in papers
+    ]
     selected: list[Paper] = []
-    remaining = list(papers)
+    remaining = list(range(len(papers)))
+    redundancy = [0.0] * len(papers)
+    last_words: set[str] = set()
     covered_queries: set[str] = set()
     covered_sources: set[str] = set()
     while remaining and len(selected) < max_results:
-        best: Paper | None = None
+        best: int | None = None
         best_score = -math.inf
-        for paper in remaining:
-            words = set(normalize_text(f"{paper.get('title')} {paper.get('summary')}").split())
-            redundancy = 0.0
-            for chosen in selected:
-                chosen_words = set(
-                    normalize_text(f"{chosen.get('title')} {chosen.get('summary')}").split()
-                )
-                union = words | chosen_words
-                redundancy = max(
-                    redundancy, len(words & chosen_words) / len(union) if union else 0.0
-                )
-            queries = set(paper.get("matched_queries", []))
-            sources = set(paper.get("sources", []))
+        for index in remaining:
+            words, queries, sources = metadata[index]
+            if last_words:
+                overlap = len(words & last_words)
+                union_size = len(words) + len(last_words) - overlap
+                redundancy[index] = max(redundancy[index], overlap / union_size)
             coverage_bonus = 0.04 * len(queries - covered_queries) + 0.02 * bool(
                 sources - covered_sources
             )
-            score = float(paper.get("composite_score", 0)) - 0.15 * redundancy + coverage_bonus
+            score = (
+                float(papers[index].get("composite_score", 0))
+                - 0.15 * redundancy[index]
+                + coverage_bonus
+            )
             if score > best_score:
-                best, best_score = paper, score
+                best, best_score = index, score
         if best is None:
             raise RuntimeError("paper diversification could not select a candidate")
-        selected.append(best)
-        covered_queries.update(best.get("matched_queries", []))
-        covered_sources.update(best.get("sources", []))
+        selected.append(papers[best])
+        last_words, queries, sources = metadata[best]
+        covered_queries.update(queries)
+        covered_sources.update(sources)
         remaining.remove(best)
     return selected
 
@@ -816,6 +831,8 @@ def _fetch_provider(
     topic: str,
     max_results: int,
     cache: SourceCache | None,
+    *,
+    health_check: bool = False,
 ) -> tuple[list[Paper], SourceStatus]:
     started = time.monotonic()
     cache_warnings: list[str] = []
@@ -832,7 +849,14 @@ def _fetch_provider(
             result_count=len(papers),
             duration_seconds=round(time.monotonic() - started, 3),
         )
-    client = ScholarlyClient()
+    client = (
+        ScholarlyClient(
+            settings=replace(SourceSettings.from_env(), read_timeout=5.0),
+            allow_retries=False,
+        )
+        if health_check
+        else ScholarlyClient()
+    )
     try:
         papers = fetcher(topic, max_results, client)
         for paper in papers:
@@ -1315,10 +1339,10 @@ def check_sources(topic: str = "machine learning") -> list[dict[str, Any]]:
     """Perform a minimal uncached health check against each source."""
     statuses = []
     with ThreadPoolExecutor(max_workers=4) as executor:
-        futures = {
-            executor.submit(_fetch_provider, provider, fetcher, topic, 1, None): provider
+        futures = [
+            executor.submit(_fetch_provider, provider, fetcher, topic, 1, None, health_check=True)
             for provider, fetcher in FETCHERS.items()
-        }
+        ]
         for future in as_completed(futures):
             _, status = future.result()
             statuses.append(status.model_dump())
@@ -1326,12 +1350,16 @@ def check_sources(topic: str = "machine learning") -> list[dict[str, Any]]:
 
 
 def _sanitize_error(message: str, settings: SourceSettings) -> str:
-    sanitized = message
-    for secret in (
-        settings.semantic_scholar_api_key,
-        settings.openalex_api_key,
-        settings.ncbi_api_key,
-    ):
-        if secret:
-            sanitized = sanitized.replace(secret, "[REDACTED]")
-    return sanitized
+    variants = {
+        value
+        for secret in (
+            settings.semantic_scholar_api_key,
+            settings.openalex_api_key,
+            settings.ncbi_api_key,
+        )
+        if secret
+        for value in (secret, quote(secret, safe=""), quote_plus(secret))
+    }
+    for value in sorted(variants, key=len, reverse=True):
+        message = message.replace(value, "[REDACTED]")
+    return message

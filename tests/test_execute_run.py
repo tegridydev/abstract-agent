@@ -226,8 +226,9 @@ def test_execute_run_configuration_failures_close_reporter(
     assert reporter.close_count == 1
 
 
+@pytest.mark.parametrize(("override", "expected"), [(None, "offline"), ("always", "always")])
 def test_execute_run_resume_uses_checkpoint_context_and_fallback_settings(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, override: str | None, expected: str
 ) -> None:
     manager = Manager()
     calls = install_manager(monkeypatch, manager)
@@ -236,6 +237,7 @@ def test_execute_run_resume_uses_checkpoint_context_and_fallback_settings(
         "result": "partial",
         "_minimum_papers": 9,
         "_search_depth": "deep",
+        "_knowledge": {"refresh": "offline"},
         "_requested_scope": "Focused",
         "_insufficient_literature_override": True,
         "_pipeline_model_assignments": {"creative": "creative:2"},
@@ -251,7 +253,9 @@ def test_execute_run_resume_uses_checkpoint_context_and_fallback_settings(
         lambda *unused: (tmp_path / "result.txt", tmp_path / "result.json"),
     )
 
-    run_args = args(diagnostic="failed.json", search_depth=None, scope=None)
+    run_args = args(
+        diagnostic="failed.json", search_depth=None, scope=None, knowledge_refresh=override
+    )
     assert execute_run(run_args, reporter=RecordingReporter()) == EXIT_SUCCESS
 
     assert run_args.topic == "resumed topic"
@@ -259,6 +263,7 @@ def test_execute_run_resume_uses_checkpoint_context_and_fallback_settings(
     assert manager.start_step == "Generate"
     assert calls[0]["minimum_papers"] == 9
     assert calls[0]["search_depth"] == "deep"
+    assert calls[0]["knowledge_refresh"] == expected
     assert calls[0]["requested_scope"] == "Focused"
     assert calls[0]["allow_insufficient_literature"] is True
     assert calls[0]["model_assignments"].creative == "creative:2"

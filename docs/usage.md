@@ -3,7 +3,7 @@
 Start with the menu if you want to look through the settings before running anything:
 
 ```bash
-uv run --locked abs.py
+uv run --locked --no-dev abs.py
 ```
 
 The research screen lets you choose a topic, review the settings and select models. The
@@ -55,6 +55,8 @@ CLI host and timeout arguments override their environment variables, which overr
 workflow defaults. Saved preferences initialise interactive runs. Commands run directly
 from the terminal do not load that preferences file. Resume restores selected checkpoint
 settings unless a corresponding CLI override is supplied.
+This includes the saved literature refresh mode. The model host and knowledge directory
+come from the current settings or explicit arguments.
 
 * `OLLAMA_HOST` sets the Ollama base URL.
 * `OLLAMA_TIMEOUT_SECONDS` sets the inactivity timeout, which defaults to 600 seconds.
@@ -79,8 +81,9 @@ abstract-agent knowledge status
 abstract-agent knowledge search "model compression" --limit 10
 ```
 
-Source checks contact the providers. Knowledge commands use the local store and can create
-its directories and database. See [local knowledge](knowledge.md) for refresh and import details.
+Source checks contact the providers with one attempt per request. Knowledge commands use the local
+store and can create its directories and database. See [local knowledge](knowledge.md) for refresh
+and import details.
 
 `abstract-agent --help`, `abstract-agent run --help` and `abstract-agent resume --help`
 show the command options without contacting services.

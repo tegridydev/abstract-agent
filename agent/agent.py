@@ -8,6 +8,7 @@ import json
 import math
 import os
 import re
+import sqlite3
 import time
 import traceback
 from collections.abc import Callable
@@ -17,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from ollama import Client, ResponseError
+from ollama import ResponseError
 from pydantic import ValidationError
 from rich import box
 from rich.console import Console
@@ -50,8 +51,8 @@ from .llm.response_policies import (
 )
 from .ollama_models import (
     OllamaModelService,
+    create_ollama_client,
     is_cloud_model,
-    ollama_http_timeout,
     parse_ollama_host,
 )
 from .pipeline import (
@@ -281,9 +282,9 @@ class AbstractAgent:
         if not model:
             raise ValueError("Ollama model name cannot be empty")
         self.model = model
-        self.host = host
+        self.host, _ = parse_ollama_host(host)
         self.inactivity_timeout = timeout
-        self.client = Client(host=host, timeout=ollama_http_timeout(timeout))
+        self.client = create_ollama_client(self.host, timeout)
 
     def ask(
         self,
@@ -933,8 +934,8 @@ class PipelineManager:
         output_profile_store: ModelContractProfileStore | None = None,
     ) -> None:
         self.config = config
-        self.ollama_host = (ollama_host or os.getenv("OLLAMA_HOST") or config.ollama_host).rstrip(
-            "/"
+        self.ollama_host, _ = parse_ollama_host(
+            ollama_host or os.getenv("OLLAMA_HOST") or config.ollama_host
         )
         configured_timeout = os.getenv("OLLAMA_TIMEOUT_SECONDS")
         self.ollama_timeout = float(
@@ -1001,7 +1002,11 @@ class PipelineManager:
         if self._knowledge_store is None:
             try:
                 self._knowledge_store = knowledge.KnowledgeStore(self.knowledge_dir)
-            except (OSError, ValueError) as error:
+            except (OSError, ValueError, sqlite3.Error) as error:
+                if self.knowledge_refresh == "offline":
+                    raise ValueError(
+                        "Offline literature refresh requires a readable local knowledge store"
+                    ) from error
                 self.knowledge_enabled = False
                 self._emit(
                     "warning",
@@ -3502,6 +3507,10 @@ def execute_run(
             active_reporter.close()
             return EXIT_CONFIG
     try:
+        saved_knowledge = (resume_context or {}).get("_knowledge")
+        saved_refresh = (
+            saved_knowledge.get("refresh") if isinstance(saved_knowledge, dict) else None
+        )
         model_assignments = ModelAssignments.model_validate(
             getattr(args, "model_assignments", None)
             or (resume_context or {}).get("_pipeline_model_assignments")
@@ -3535,7 +3544,11 @@ def execute_run(
             knowledge_enabled=getattr(args, "knowledge_enabled", True),
             knowledge_dir=getattr(args, "knowledge_dir", "knowledge"),
             embedding_model=getattr(args, "embedding_model", None),
-            knowledge_refresh=getattr(args, "knowledge_refresh", "balanced"),
+            knowledge_refresh=(
+                getattr(args, "knowledge_refresh", None)
+                or saved_refresh
+                or getattr(args, "default_knowledge_refresh", "balanced")
+            ),
         )
     except ValueError as error:
         active_reporter.emit(PipelineEvent("error", f"invalid runtime configuration: {error}"))
@@ -3810,7 +3823,7 @@ def _add_runtime_arguments(parser: argparse.ArgumentParser, *, resume: bool = Fa
     parser.add_argument(
         "--knowledge-refresh",
         choices=("balanced", "always", "offline"),
-        default="balanced",
+        default=None if resume else "balanced",
     )
     parser.add_argument(
         "--no-knowledge",

@@ -352,11 +352,11 @@ def test_error_sanitizer_redacts_api_keys() -> None:
         contact_email=None,
         semantic_scholar_api_key="semantic-secret",
         openalex_api_key="openalex-secret",
-        ncbi_api_key="ncbi-secret",
+        ncbi_api_key="ncbi/secret key",
     )
 
     sanitized = multi_source._sanitize_error(
-        "semantic-secret openalex-secret ncbi-secret", settings
+        "semantic-secret openalex-secret ncbi%2Fsecret+key", settings
     )
 
     assert sanitized == "[REDACTED] [REDACTED] [REDACTED]"

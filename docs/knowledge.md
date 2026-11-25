@@ -39,8 +39,9 @@ The program does not pull embedding models automatically.
 
 Balanced refresh keeps discovery queries for seven days and prior art queries for one day.
 `--knowledge-refresh always` refreshes providers. `--knowledge-refresh offline` retrieves
-literature only from the local store. Combining offline refresh with `--no-knowledge` is
-rejected because there would be no local store to query.
+literature only from the local store. Offline refresh stops if the store is disabled or
+cannot be opened. Resuming a diagnostic preserves its saved refresh mode unless you
+explicitly choose another mode on the command line.
 
 Offline refresh does not disable inference. Use a local Ollama host and local models if you
 want inference to stay on your machine too. See [privacy](privacy.md) and [usage](usage.md).

@@ -117,10 +117,48 @@ def test_retry_delay_accepts_provider_reset_formats_and_bounds_waits() -> None:
     assert _retry_delay("-2", 0.5) == 0
     assert _retry_delay("999", 0.5) == 30
     assert _retry_delay("not-a-reset", 0.75) == 0.75
+    assert _retry_delay("NaN", 0.75) == 0.75
     future = datetime.now(UTC) + timedelta(seconds=5)
     assert 3 <= _retry_delay(format_datetime(future), 0.5) <= 5
     assert 3 <= _retry_delay(future.isoformat(), 0.5) <= 5
     assert 3 <= _retry_delay(future.replace(tzinfo=None).isoformat(), 0.5) <= 5
+
+
+def test_scholarly_client_follows_redirects_within_the_original_origin() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/start":
+            return httpx.Response(302, headers={"location": "/finish"})
+        return httpx.Response(200, json={"path": request.url.path})
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as session:
+        client = multi_source.ScholarlyClient(session=session)
+        assert client.get("https://provider.test/start").json() == {"path": "/finish"}
+
+
+@pytest.mark.parametrize("target", ["https://elsewhere.test/finish", "http://provider.test/finish"])
+def test_scholarly_client_stops_redirects_that_change_origin(target: str) -> None:
+    seen: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(302, headers={"location": target})
+
+    with httpx.Client(transport=httpx.MockTransport(respond), follow_redirects=True) as session:
+        client = multi_source.ScholarlyClient(session=session)
+        with pytest.raises(httpx.HTTPStatusError, match="outside its original origin"):
+            client.get("https://provider.test/start", headers={"x-api-key": "test-key"})
+
+    assert seen == ["https://provider.test/start"]
+
+
+def test_scholarly_client_respects_the_redirect_limit() -> None:
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(302, headers={"location": str(request.url)})
+    )
+    with httpx.Client(transport=transport, max_redirects=1) as session:
+        client = multi_source.ScholarlyClient(session=session)
+        with pytest.raises(httpx.TooManyRedirects, match="redirect limit"):
+            client.get("https://provider.test/start")
 
 
 def test_scholarly_client_does_not_retry_client_error_or_disabled_retry() -> None:
@@ -136,6 +174,17 @@ def test_scholarly_client_does_not_retry_client_error_or_disabled_retry() -> Non
     with pytest.raises(httpx.ReadTimeout):
         client.get("https://provider.test", retry=False)
     assert len(second.calls) == 1
+
+
+def test_health_client_reports_a_transient_failure_without_retrying() -> None:
+    session = ScriptedSession([response(503), response(200)])
+    client = multi_source.ScholarlyClient(  # type: ignore[arg-type]
+        session=session, allow_retries=False
+    )
+    with pytest.raises(httpx.HTTPStatusError):
+        client.get("https://provider.test/start")
+
+    assert len(session.calls) == 1
 
 
 def test_scholarly_client_exhausts_transient_network_retries() -> None:

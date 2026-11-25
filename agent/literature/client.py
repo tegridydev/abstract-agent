@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import math
 import os
 import time
 from collections.abc import Callable
@@ -57,7 +58,7 @@ def _retry_delay(value: str | None, fallback: float, *, maximum: float = 30.0) -
         delay = (parsed.astimezone(dt.UTC) - now).total_seconds()
     else:
         delay = numeric - now.timestamp() if numeric > 1_000_000_000 else numeric
-    return min(max(delay, 0.0), maximum)
+    return min(max(delay, 0.0), maximum) if math.isfinite(delay) else fallback
 
 
 class ScholarlyClient:
@@ -69,36 +70,51 @@ class ScholarlyClient:
         *,
         session: httpx.Client | None = None,
         sleep: Callable[[float], None] = time.sleep,
+        allow_retries: bool = True,
     ) -> None:
         self.settings = settings or SourceSettings.from_env()
         self.rate_limit: dict[str, str] = {}
         self.retry_events: list[dict[str, str | float]] = []
         self._sleep = sleep
+        self._allow_retries = allow_retries
         self.session = session or httpx.Client(
-            headers={
-                "User-Agent": f"AbstractAgent/{__version__}"
-                + (
-                    f" (mailto:{self.settings.contact_email})"
-                    if self.settings.contact_email
-                    else ""
-                )
-            },
+            headers={"User-Agent": f"AbstractAgent/{__version__}"},
             timeout=httpx.Timeout(
                 connect=self.settings.connect_timeout,
                 read=self.settings.read_timeout,
                 write=self.settings.read_timeout,
                 pool=self.settings.connect_timeout,
             ),
-            follow_redirects=True,
         )
+
+    def _get_same_origin(self, url: str, **kwargs: Any) -> httpx.Response:
+        follow_redirects = kwargs.pop("follow_redirects", True)
+        response = self.session.get(url, follow_redirects=False, **kwargs)
+        origin = (response.url.scheme, response.url.netloc)
+        redirects = 0
+        while follow_redirects and (request := response.next_request) is not None:
+            target = request.url
+            if (target.scheme, target.netloc) != origin or target.userinfo:
+                raise httpx.HTTPStatusError(
+                    "scholarly provider redirected outside its original origin",
+                    request=response.request,
+                    response=response,
+                )
+            if redirects >= self.session.max_redirects:
+                raise httpx.TooManyRedirects(
+                    "scholarly provider exceeded the redirect limit", request=response.request
+                )
+            response = self.session.send(request, follow_redirects=False)
+            redirects += 1
+        return response
 
     def get(self, url: str, **kwargs: Any) -> httpx.Response:
         retry = kwargs.pop("retry", True)
-        attempts = 4 if retry else 1
+        attempts = 4 if retry and self._allow_retries else 1
         for attempt in range(attempts):
             response: httpx.Response | None = None
             try:
-                response = self.session.get(url, **kwargs)
+                response = self._get_same_origin(url, **kwargs)
                 self.rate_limit.update(
                     {
                         key: value

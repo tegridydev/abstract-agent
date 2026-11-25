@@ -291,8 +291,9 @@ def test_check_sources_sorts_health_results(monkeypatch: pytest.MonkeyPatch) -> 
         {"z": lambda *args: [], "a": lambda *args: []},
     )
 
-    def fake(provider: str, *args: Any) -> tuple[list[Any], SourceStatus]:
+    def fake(provider: str, *args: Any, health_check: bool) -> tuple[list[Any], SourceStatus]:
         del args
+        assert health_check
         return [], SourceStatus(
             provider=provider, status="empty", result_count=0, duration_seconds=0
         )

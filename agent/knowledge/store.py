@@ -38,11 +38,15 @@ class KnowledgeStore:
         self.path = self.root / "index.sqlite3"
         self.connection = sqlite3.connect(self.path, timeout=10)
         self.connection.row_factory = sqlite3.Row
-        self.connection.execute("PRAGMA journal_mode=WAL")
-        self.connection.execute("PRAGMA foreign_keys=ON")
-        self.connection.execute("PRAGMA busy_timeout=10000")
         self.fts_available = True
-        self._migrate()
+        try:
+            self.connection.execute("PRAGMA journal_mode=WAL")
+            self.connection.execute("PRAGMA foreign_keys=ON")
+            self.connection.execute("PRAGMA busy_timeout=10000")
+            self._migrate()
+        except (OSError, ValueError, sqlite3.Error):
+            self.connection.close()
+            raise
 
     def _migrate(self) -> None:
         self.connection.executescript(

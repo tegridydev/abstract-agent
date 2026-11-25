@@ -137,6 +137,11 @@ def test_embedding_vector_storage_and_cosine_are_dimension_safe() -> None:
         unpack_vector(packed, 3)
 
 
+@pytest.mark.parametrize("scale", [1e-308, 1e308])
+def test_embedding_normalisation_handles_finite_extreme_magnitudes(scale: float) -> None:
+    assert unpack_vector(pack_vector([scale, scale]), 2) == pytest.approx([math.sqrt(0.5)] * 2)
+
+
 @pytest.mark.parametrize(
     "vectors",
     [[], [[0.0, 0.0]], [[1.0], [1.0, 2.0]], [[float("nan")]]],

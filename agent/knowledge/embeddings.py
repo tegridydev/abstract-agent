@@ -7,9 +7,7 @@ import struct
 from collections.abc import Sequence
 from typing import Any
 
-from ollama import Client
-
-from ..ollama_models import ollama_http_timeout, validate_model_name
+from ..ollama_models import create_ollama_client, validate_model_name
 
 
 class EmbeddingUnavailableError(RuntimeError):
@@ -28,10 +26,12 @@ def normalize_vector(vector: Sequence[float]) -> list[float]:
     converted = [float(item) for item in vector]
     if not converted or not all(math.isfinite(item) for item in converted):
         raise EmbeddingUnavailableError("embedding vector is empty or non finite")
-    magnitude = math.sqrt(sum(item * item for item in converted))
-    if magnitude <= 0:
+    scale = max(map(abs, converted))
+    if scale == 0:
         raise EmbeddingUnavailableError("embedding vector has zero magnitude")
-    return [item / magnitude for item in converted]
+    scaled = [item / scale for item in converted]
+    magnitude = math.hypot(*scaled)
+    return [item / magnitude for item in scaled]
 
 
 def cosine(left: Sequence[float], right: Sequence[float]) -> float:
@@ -65,7 +65,7 @@ class OllamaEmbeddingService:
     ) -> None:
         self.model = validate_model_name(model)
         self.digest = digest
-        self.client = client or Client(host=host.rstrip("/"), timeout=ollama_http_timeout(timeout))
+        self.client = client or create_ollama_client(host, timeout)
         self.dimensions: int | None = None
 
     @property

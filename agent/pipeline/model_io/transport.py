@@ -34,20 +34,24 @@ def consume_chat_stream(
     """Accumulate public response fields and bounded timing from one streamed request."""
     request_started = started_at if started_at is not None else time.monotonic()
     first_token_seconds: float | None = None
-    content = ""
-    thinking = ""
+    content_parts: list[str] = []
+    thinking_parts: list[str] = []
+    characters = 0
     metrics: dict[str, Any] = {}
     last_progress = 0.0
     for chunk in chunks:
-        if first_token_seconds is None:
-            first_token_seconds = max(0.0, time.monotonic() - request_started)
         message = _value(chunk, "message", {})
         part = _value(message, "content", "")
-        if isinstance(part, str):
-            content += part
+        if isinstance(part, str) and part:
+            content_parts.append(part)
+            characters += len(part)
         thought = _value(message, "thinking", "")
-        if isinstance(thought, str):
-            thinking += thought
+        if isinstance(thought, str) and thought:
+            thinking_parts.append(thought)
+            characters += len(thought)
+        now = time.monotonic()
+        if first_token_seconds is None and characters:
+            first_token_seconds = max(0.0, now - request_started)
         for key in (
             "model",
             "done_reason",
@@ -61,12 +65,13 @@ def consume_chat_stream(
             metric = _value(chunk, key)
             if metric is not None:
                 metrics[key] = metric
-        now = time.monotonic()
         done = bool(_value(chunk, "done", False))
         if progress_callback and (done or now - last_progress >= 0.5):
-            progress_callback(attempt, len(content) + len(thinking))
+            progress_callback(attempt, characters)
             last_progress = now
-    return StreamResult(content, thinking, metrics, first_token_seconds)
+    return StreamResult(
+        "".join(content_parts), "".join(thinking_parts), metrics, first_token_seconds
+    )
 
 
 __all__ = ["StreamResult", "consume_chat_stream"]

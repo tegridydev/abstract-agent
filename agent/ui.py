@@ -538,7 +538,8 @@ class InteractiveApplication:
             knowledge_enabled=self.settings.knowledge_enabled,
             knowledge_dir=self.settings.knowledge_dir,
             embedding_model=self.settings.embedding_model,
-            knowledge_refresh=self.settings.knowledge_refresh,
+            knowledge_refresh="offline" if self.settings.knowledge_refresh == "offline" else None,
+            default_knowledge_refresh=self.settings.knowledge_refresh,
         )
         reporter = (self._reporter_factory or RichProgressReporter)(self.console)
         exit_code = (self._run_executor or execute_run)(

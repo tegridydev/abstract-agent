@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 from agent.agent import PipelineManager
 from agent.pipeline.errors import ModelTransportError
-from agent.pipeline.model_io import consume_chat_stream
+from agent.pipeline.model_io import consume_chat_stream, transport
 from agent.pipeline.recovery import (
     prepare_candidate_critique_packets,
     prepare_novelty_recovery_packets,
@@ -234,10 +235,13 @@ def test_direct_structured_stage_never_invokes_semantic_draft() -> None:
     assert result["_llm_metrics"]["Generate Once"]["request_count"] == 1
 
 
-def test_stream_transport_accumulates_public_metrics_and_progress() -> None:
+def test_stream_transport_accumulates_public_metrics_and_progress(monkeypatch) -> None:
+    clock = iter([101.0, 102.0, 103.0])
+    monkeypatch.setattr(transport, "time", SimpleNamespace(monotonic=lambda: next(clock)))
     progress: list[tuple[int, int]] = []
     result = consume_chat_stream(
         [
+            {"model": "fixture"},
             {"message": {"content": '{"value":'}},
             {
                 "message": {"content": "1}", "thinking": "done"},
@@ -246,11 +250,12 @@ def test_stream_transport_accumulates_public_metrics_and_progress() -> None:
             },
         ],
         attempt=1,
+        started_at=100.0,
         progress_callback=lambda attempt, characters: progress.append((attempt, characters)),
     )
 
     assert result.content == '{"value":1}'
     assert result.thinking == "done"
     assert result.metrics["eval_count"] == 2
-    assert result.first_token_seconds is not None
+    assert result.first_token_seconds == 2.0
     assert progress[-1] == (1, len(result.content) + len(result.thinking))

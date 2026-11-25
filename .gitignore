@@ -1,0 +1,28 @@
+# Local research and settings
+/.abstract-agent.toml
+/.abstract-agent.toml.*
+/.cache/
+/agent/output/
+/knowledge/
+
+# Credentials and environments
+.env
+.env.*
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.hypothesis/
+.nox/
+.tox/
+
+# Build, coverage and OS files
+/build/
+/dist/
+/htmlcov/
+/.coverage
+/.coverage.*
+/coverage.xml
+.DS_Store
